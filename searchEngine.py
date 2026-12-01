@@ -100,9 +100,11 @@ def is_civil_faculty_page(url: str, soup: BeautifulSoup) -> bool:
 def extract_indexed_content(soup: BeautifulSoup) -> str:
     # Extract the profile's main searchable sections, excluding site chrome.
     soup = BeautifulSoup(str(soup), "html.parser")
-    for element in soup.select("script, style, noscript, nav, footer, header, aside, form, .navbar"):
+    # CHANGE: Keep research sidebars; remove only the left navigation aside.
+    for element in soup.select("script, style, noscript, nav, footer, header, aside.leftcol, form, .navbar"):
         element.decompose()
-    main = soup.select_one("main, article, #main, #content, .content") or soup.body or soup
+    # CHANGE: Prefer searchable content below the faculty/contact header.
+    main = soup.select_one("#gradbody") or soup.select_one("main, article, #main, #content, .content") or soup.body or soup
     text = clean_text(main)
     return text
 
@@ -165,9 +167,10 @@ class CivilCrawler:
                 target_label = "all" if target_count is None else str(target_count)
                 print(f"[{targets_found}/{target_label}] found: {faculty_name} -> {url}")
 
+            # CHANGE: Store fetched HTML as required by storePage(url, facultyName, html).
             self.db.crawled_pages.update_one(
                 {"url": url},
-                {"$set": {"url": url, "facultyName": faculty_name, "statusCode": page.status_code, "error": page.error}},
+                {"$set": {"url": url, "facultyName": faculty_name, "html": page.html, "statusCode": page.status_code, "error": page.error}},
                 upsert=True,
             )
 
@@ -219,9 +222,10 @@ def search(db, query: str, page_number: int = 1, page_size: int = PAGE_SIZE) -> 
     scores: Counter[int] = Counter()
     for entry in db.inverted_index.find({"term": {"$in": list(unique_terms)}}):
         df = len(entry["postings"])
-        idf = math.log((total_docs + 1) / (df + 1)) + 1
+        # CHANGE: Match the lecture's logarithmic TF and base-10 IDF equations.
+        idf = math.log10(total_docs / df)
         for posting in entry["postings"]:
-            scores[posting["docId"]] += posting["tf"] * idf
+            scores[posting["docId"]] += (1 + math.log10(posting["tf"])) * idf
 
     ranked = scores.most_common()
     total_results = len(ranked)
